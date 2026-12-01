@@ -105,7 +105,9 @@ class ServiceProvider
      */
     public function delDBHandler(?string $name = null): void
     {
-        $this->db[$name] = null;
+        // resolve the default name first, null is deprecated as an array key since PHP 8.5
+        $name = $name ?: $this->getDBManagerHandler()->getDefaultConnection();
+        unset($this->db[$name]);
     }
 
     /**
@@ -145,7 +147,9 @@ class ServiceProvider
      */
     public function delRedisHandler(?string $name = null): void
     {
-        $this->redis[$name] = null;
+        // resolve the default name first, null is deprecated as an array key since PHP 8.5
+        $name = $name ?: $this->getRedisManagerHandler()->getDefaultConnection();
+        unset($this->redis[$name]);
     }
 
     /**

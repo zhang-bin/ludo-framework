@@ -103,7 +103,7 @@ class Validator
     }
 
     /**
-     * Validate chinese word
+     * Validate Chinese word
      *
      * @param string $data raw data
      * @return bool
@@ -114,7 +114,7 @@ class Validator
     }
 
     /**
-     * Validate postcode
+     * Validate zip code
      *
      * @param string $data raw data
      * @return bool
@@ -125,7 +125,7 @@ class Validator
     }
 
     /**
-     * Whether data is an valid ip format
+     * Whether data is a valid ip format
      *
      * @param string $data ip string
      * @return bool true for well formatted ip, vise versa.
@@ -165,7 +165,7 @@ class Validator
     }
 
     /**
-     * Whether data is an valid public ip
+     * Whether data is a valid public ip
      *
      * @param String $data ip string
      * @param bool $noReserved whether to exclude reserved ip range (169.254/16), default is true.

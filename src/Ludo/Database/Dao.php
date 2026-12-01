@@ -5,6 +5,8 @@ namespace Ludo\Database;
 use Ludo\Support\ServiceProvider;
 use Ludo\Database\Builders\BuilderFactory;
 use Ludo\Database\Builders\Builder;
+use Ludo\Database\Builders\JoinType;
+use InvalidArgumentException;
 use PDO;
 
 
@@ -18,25 +20,21 @@ abstract class Dao
     /**
      * @var Connection $connection connection object
      */
-    protected Connection $connection;
+    protected readonly Connection $connection;
 
     /**
-     * @var Builder $builder builder object
+     * @var Builder $builder immutable base builder, every query chains a fresh clone from it
      */
-    protected Builder $builder;
-
-    /**
-     * @var string $tblName table name
-     */
-    protected string $tblName;
+    protected readonly Builder $builder;
 
     /**
      * @param string $tblName table name
      * @param ?string $connectionName connection name
      */
-    public function __construct(string $tblName, ?string $connectionName = null)
-    {
-        $this->tblName = $tblName;
+    public function __construct(
+        protected readonly string $tblName,
+        ?string $connectionName = null,
+    ) {
         $this->connection = ServiceProvider::getInstance()->getDBHandler($connectionName);
         $builderFactory = new BuilderFactory();
         $this->builder = $builderFactory->make($this->connection, $tblName);
@@ -77,7 +75,7 @@ abstract class Dao
     public function batchInsert(array $arr, array $fieldNames = [], bool $ignore = false): int
     {
         if (empty($arr)) {
-            return false;
+            return 0;
         }
 
         $keys = '(';
@@ -210,7 +208,7 @@ abstract class Dao
      */
     public function findColumn(string $condition, array $params, string $column): ?string
     {
-        return $this->builder->setField($column)->where($condition, $params)->fetchColumn();
+        return $this->builder->onlyField($column)->where($condition, $params)->fetchColumn();
     }
 
     /**
@@ -222,7 +220,7 @@ abstract class Dao
      */
     public function fetchColumn(int $id, string $column): ?string
     {
-        return $this->builder->setField($column)->where($this->tblName . '.id = ?', [$id])->fetchColumn();
+        return $this->builder->onlyField($column)->where($this->tblName . '.id = ?', [$id])->fetchColumn();
     }
 
     /**
@@ -326,12 +324,12 @@ abstract class Dao
      *
      * @param string $condition where condition
      * @param array $params where parameters
-     * @param bool $distinct distinct statement
+     * @param string $distinctFields field(s) for count(DISTINCT ...), empty means count(*)
      * @return int
      */
-    public function count(string $condition = '', array $params = [], bool $distinct = false): int
+    public function count(string $condition = '', array $params = [], string $distinctFields = ''): int
     {
-        return $this->builder->where($condition, $params)->recordsCount($distinct);
+        return $this->builder->where($condition, $params)->recordsCount($distinctFields);
     }
 
     /**
@@ -343,12 +341,8 @@ abstract class Dao
      */
     public function exists(string $condition = '', array $params = []): bool
     {
-        if (!is_array($params)) {
-            $params = [$params];
-        }
-
-        $cnt = $this->builder->setField('count(*)')->where($condition, $params)->fetchColumn();
-        return $cnt > 0;
+        // recordsCount() replaces fields and drops limit/order, safe on a hasA() copy with joined fields
+        return $this->builder->where($condition, $params)->recordsCount() > 0;
     }
 
     /**
@@ -375,7 +369,8 @@ abstract class Dao
      */
     public function maxId(): int
     {
-        return $this->builder->setField('id')->orderby('id DESC')->limit(1)->fetchColumn();
+        // qualify id with the main table: a bare id is ambiguous once hasA() joined another table
+        return $this->builder->onlyField($this->tblName . '.id')->orderBy($this->tblName . '.id DESC')->limit(1)->fetchColumn();
     }
 
     /**
@@ -384,10 +379,11 @@ abstract class Dao
      * @param string $table table name [and alias] which need to be joined. e.g. User as Author
      * @param string $fields the fields you need to retrieve. default is all. E.G. Author uname as authorUname, Author password as password.
      * @param ?string $foreignKey ForeignKey field name. default is null which will use tableName+Id as its FK. eg. userId, productId
-     * @param string $joinType one of the three [inner, left, right]. default is left.
-     * @return $this
+     * @param JoinType|string $joinType a JoinType case, or legacy short name [inner, left, right]. default is left.
+     * @return Dao a copy of this dao with the relation joined, the original dao is left untouched
      */
-    public function hasA(string $table, string $fields = '', ?string $foreignKey = null, string $joinType = 'left'): Dao
+    #[\NoDiscard]
+    public function hasA(string $table, string $fields = '', ?string $foreignKey = null, JoinType|string $joinType = JoinType::Left): Dao
     {
         //if $table have alias like ('User  author'), extract the table name and alias.
         if (str_contains($table, ' ')) {
@@ -401,12 +397,18 @@ abstract class Dao
 
         $foreignKey = $foreignKey ?: lcfirst($tblName) . 'Id';
         $foreignKey = $this->connection->quoteIdentifier($foreignKey);
-        $joinType = $joinType . ' JOIN';
+        if (is_string($joinType)) {
+            $upper = strtoupper($joinType);
+            $joinType = JoinType::tryFrom($upper) ?? JoinType::tryFrom($upper . ' JOIN');
+            if (is_null($joinType)) {
+                throw new InvalidArgumentException(sprintf('Unsupported join type [%s]', $upper));
+            }
+        }
 
         $tblName = $this->connection->quoteIdentifier($tblName);
-        $this->builder->join("$tblName $tblAlias", "$this->tblName.$foreignKey=$tblAlias.id", $fields, $joinType);
-
-        return $this;
+        return clone($this, [
+            'builder' => $this->builder->join("$tblName $tblAlias", "$this->tblName.$foreignKey=$tblAlias.id", $fields, $joinType),
+        ]);
     }
 
     /**
@@ -436,17 +438,17 @@ abstract class Dao
     }
 
     /**
-     * Get last executed sql statement
+     * Get last executed sql statement, or the sql preview of a given builder
      *
      * @param ?Builder $builder builder object
      * @return string
      */
     public function lastSql(?Builder $builder = null): string
     {
-        if (is_null($builder)) {
-            $builder = $this->builder;
+        if (!is_null($builder)) {
+            return $builder->toSql();
         }
-        return $builder->sql();
+        return $this->connection->getLastQuery() ?? '';
     }
 
     /**
@@ -454,6 +456,7 @@ abstract class Dao
      *
      * @return Builder
      */
+    #[\NoDiscard]
     public function tbl(): Builder
     {
         return $this->builder;
@@ -480,9 +483,9 @@ abstract class Dao
     /**
      * Show create table
      *
-     * @return array
+     * @return string
      */
-    public function showCreate(): array
+    public function showCreate(): string
     {
         return $this->connection->select('SHOW CREATE TABLE ' . $this->tblName)[0]['Create Table'];
     }

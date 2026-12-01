@@ -35,7 +35,7 @@ class PgSqlConnector extends Connector implements ConnectorInterface
         // set the default schema search paths to the specified database schema.
         if (isset($config['schema'])) {
             $schema = $config['schema'];
-            $connection->prepare("set search_path to {$schema}")->execute();
+            $connection->prepare("set search_path to $schema")->execute();
         }
         return $connection;
     }
@@ -48,7 +48,7 @@ class PgSqlConnector extends Connector implements ConnectorInterface
      */
     protected function getDsn(array $config): string
     {
-        // First we will create the basic DSN setup as well as the port if it is in
+        // First we will create the basic DSN setup as well as the port if it is
         // in the configuration options. This will give us the basic DSN we will
         // need to establish the PDO connections and return them back for use.
 

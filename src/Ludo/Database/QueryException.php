@@ -14,29 +14,19 @@ use Throwable;
 class QueryException extends PDOException
 {
     /**
-     * @var string $sql sql statement
-     */
-    protected string $sql;
-
-    /**
-     * @var array sql parameters
-     */
-    protected array $params;
-
-    /**
      * Create a new query exception instance.
      *
      * @param string $sql sql statement
      * @param array $params where parameters
      * @param Throwable $previous sql exception
      */
-    public function __construct(string $sql, array $params, Throwable $previous)
-    {
+    public function __construct(
+        protected readonly string $sql,
+        protected readonly array $params,
+        Throwable $previous,
+    ) {
         parent::__construct('', 0, $previous);
 
-
-        $this->sql = $sql;
-        $this->params = $params;
         $this->code = $previous->getCode();
         $this->message = $this->formatMessage($sql, $params, $previous);
 

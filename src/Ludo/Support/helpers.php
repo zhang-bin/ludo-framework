@@ -98,7 +98,7 @@ function array_divide(array $array): array
 }
 
 /**
- * Flatten a multi-dimensional associative array with dots.
+ * Flatten a multidimensional associative array with dots.
  *
  * @param array $array original array
  * @param string $prepend prefix of key
@@ -127,40 +127,6 @@ function array_dot(array $array, string $prepend = ''): array
 function array_except(array $array, array $keys): array
 {
     return array_diff_key($array, array_flip($keys));
-}
-
-/**
- * Return the first element in an array passing a given truth test.
- *
- * @param array $array original array
- * @param Closure $callback array callback
- * @param mixed|null $default default value
- * @return mixed
- */
-if (!function_exists('array_first')) {
-    function array_first(array $array, Closure $callback, mixed $default = null): mixed
-    {
-        foreach ($array as $key => $value) {
-            if (call_user_func($callback, $key, $value)) return $value;
-        }
-
-        return $default;
-    }
-}
-
-/**
- * Return the last element in an array passing a given truth test.
- *
- * @param array $array original array
- * @param Closure $callback array callback
- * @param mixed|null $default default value
- * @return mixed
- */
-if (!function_exists('array_last')) {
-    function array_last(array $array, Closure $callback, mixed $default = null): mixed
-    {
-        return array_first(array_reverse($array), $callback, $default);
-    }
 }
 
 /**
@@ -262,12 +228,7 @@ function array_pull(array &$array, string $key, mixed $default = null): mixed
  */
 function end_with(string $haystack, array|string $needles): bool
 {
-    foreach ((array)$needles as $needle) {
-        if (str_ends_with($haystack, $needle)) {
-            return true;
-        }
-    }
-    return false;
+    return array_any((array)$needles, fn($needle) => str_ends_with($haystack, $needle));
 }
 
 /**
@@ -279,12 +240,7 @@ function end_with(string $haystack, array|string $needles): bool
  */
 function start_with(string $haystack, array|string $needles): bool
 {
-    foreach ((array)$needles as $needle) {
-        if ($needle != '' && str_starts_with($haystack, $needle)) {
-            return true;
-        }
-    }
-    return false;
+    return array_any((array)$needles, fn($needle) => $needle != '' && str_starts_with($haystack, $needle));
 }
 
 /**
@@ -319,7 +275,9 @@ function str_replace_array(string $search, array $replace, string $subject): str
 function str_random(int $length = 16): string
 {
     $pool = '3456789abcdefghjkmnpqrstuvwxyz';
-    return substr(str_shuffle(str_repeat($pool, 5)), 0, $length);
+    return str_repeat($pool, 5)
+            |> str_shuffle(...)
+            |> (fn($x) => substr($x, 0, $length));
 }
 
 /**

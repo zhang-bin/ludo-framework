@@ -86,7 +86,7 @@ class View
     }
 
     /**
-     * Add Js, Css files to the template
+     * Add Js, CSS files to the template
      *
      * @param String $type type of file: 'css' or 'js'
      * @param String $file file string
@@ -102,7 +102,7 @@ class View
     }
 
     /**
-     * Clear all Js, Css files in template
+     * Clear all Js, CSS files in template
      *
      * @param string $type
      */

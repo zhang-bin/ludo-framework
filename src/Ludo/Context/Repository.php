@@ -21,11 +21,11 @@ class Repository
      * Get context data
      *
      * @param string $id data unique id
-     * @param null $default default value if data is empty
-     * @param null $coroutineId coroutine id
+     * @param mixed $default default value if data is empty
+     * @param int|null $coroutineId coroutine id
      * @return mixed
      */
-    public function get(string $id, $default = null, $coroutineId = null): mixed
+    public function get(string $id, mixed $default = null, ?int $coroutineId = null): mixed
     {
         if (inCoroutine()) {
             if (is_null($coroutineId)) {

@@ -22,27 +22,27 @@ class RedisMessageQueue extends MessageQueue
     /**
      * @var BaseRedis $redis
      */
-    protected BaseRedis $redis;
+    protected readonly BaseRedis $redis;
 
     /**
      * @var int $timeout max polling timeout
      */
-    protected int $timeout;
+    protected readonly int $timeout;
 
     /**
      * @var int $retryDelaySeconds Retry job delay seconds
      */
-    protected int $retryDelaySeconds;
+    protected readonly int $retryDelaySeconds;
 
     /**
      * @var int $handleTimeout Handle job timeout
      */
-    protected int $handleTimeout;
+    protected readonly int $handleTimeout;
 
     /**
      * @var Channel $channel Channel object
      */
-    protected Channel $channel;
+    protected readonly Channel $channel;
 
     /**
      * RedisMessageQueue constructor.

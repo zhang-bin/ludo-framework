@@ -20,19 +20,9 @@ class DatabaseManager
     protected array $app;
 
     /**
-     * @var ConnectionFactory $factory database connection factory instance
-     */
-    protected ConnectionFactory $factory;
-
-    /**
      * @var array $connections active connection instances
      */
     protected array $connections = [];
-
-    /**
-     * @var array $config database config
-     */
-    protected array $config = [];
 
     /**
      * Create a new database manager instance.
@@ -40,10 +30,10 @@ class DatabaseManager
      * @param array $config database config
      * @param ConnectionFactory $factory connection factory
      */
-    public function __construct(array $config, ConnectionFactory $factory)
-    {
-        $this->config = $config;
-        $this->factory = $factory;
+    public function __construct(
+        protected array $config,
+        protected readonly ConnectionFactory $factory,
+    ) {
     }
 
     /**

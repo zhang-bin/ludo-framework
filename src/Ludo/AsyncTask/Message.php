@@ -11,11 +11,6 @@ namespace Ludo\AsyncTask;
 class Message implements MessageInterface
 {
     /**
-     * @var JobInterface $job
-     */
-    protected JobInterface $job;
-
-    /**
      * @var int current handle times
      */
     public int $handleTimes = 0;
@@ -25,9 +20,9 @@ class Message implements MessageInterface
      *
      * @param JobInterface $job
      */
-    public function __construct(JobInterface $job)
-    {
-        $this->job = $job;
+    public function __construct(
+        protected readonly JobInterface $job,
+    ) {
     }
 
     /**

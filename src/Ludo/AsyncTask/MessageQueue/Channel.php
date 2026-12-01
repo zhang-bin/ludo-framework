@@ -10,7 +10,7 @@ use RuntimeException;
  *
  * @package Ludo\AsyncTask
  */
-class Channel
+readonly class Channel
 {
     /**
      * @var string $waiting waiting channel

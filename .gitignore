@@ -3,9 +3,12 @@ include.php
 config.inc.php
 test.php
 /vendor
+# library: lock file is kept locally for reproducible dev installs, but never committed
+/composer.lock
 /.idea
 /bin
 /config
 /log
-/tests
+/.phpunit.cache
 php84.neon
+php85.neon

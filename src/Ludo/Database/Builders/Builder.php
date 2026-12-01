@@ -7,26 +7,25 @@ use PDO;
 
 
 /**
- * Sql builder
+ * Immutable sql builder.
+ *
+ * Every chainable method returns a cloned builder, so a builder instance can be
+ * safely shared and branched: clauses and their bound parameters are stored
+ * together and never mutated by query execution.
  *
  * @package Ludo\Database\Builders
  */
 class Builder
 {
     /**
-     * @var Connection $db Database connection object
+     * @var string $tableName table name with prefix
      */
-    protected Connection $db;
-
-    /**
-     * @var string $tableName table name
-     */
-    protected string $tableName = '';
+    protected readonly string $tableName;
 
     /**
      * @var string $tableAlias current table's alias, default is table name without prefix
      */
-    protected string $tableAlias = '';
+    protected readonly string $tableAlias;
 
     /**
      * @var array $fields fields part of the select clause, default is '*'
@@ -34,24 +33,19 @@ class Builder
     protected array $fields = [];
 
     /**
-     * @var string $join Join clause
+     * @var array $joins join clauses, each: ['type'=>, 'table'=>, 'alias'=>, 'on'=>, 'params'=>]
      */
-    protected string $join = '';
+    protected array $joins = [];
 
     /**
-     * @var string $where condition
+     * @var array $where condition slot: ['sql'=>, 'params'=>], empty when unset
      */
-    protected string $where = '';
+    protected array $where = [];
 
     /**
-     * @var string $having having
+     * @var array $havings having clauses, each: ['sql'=>, 'params'=>], appended in call order
      */
-    protected string $having = '';
-
-    /**
-     * @var array $params params used to replace the placeholder in condition
-     */
-    protected array $params = [];
+    protected array $havings = [];
 
     /**
      * @var string $order order by
@@ -64,14 +58,9 @@ class Builder
     protected string $group = '';
 
     /**
-     * @var string $sql current sql clause
+     * @var array $userSql sql clause directly assigned by user: ['sql'=>, 'params'=>], empty when unset
      */
-    protected string $sql = '';
-
-    /**
-     * @var string $userSql sql clause directly assigned by User
-     */
-    protected string $userSql = '';
+    protected array $userSql = [];
 
     /**
      * @var bool $distinct distinct
@@ -79,22 +68,25 @@ class Builder
     protected bool $distinct = false;
 
     /**
-     * @var string $limit limit rows, start
+     * @var ?int $limitRows number of rows to fetch, null means no limit clause
      */
-    protected string $limit = '';
-
-    const string LEFT_JOIN = 'LEFT JOIN';
-    const string INNER_JOIN = 'INNER JOIN';
-    const string RIGHT_JOIN = 'RIGHT JOIN';
+    protected ?int $limitRows = null;
 
     /**
-     * @param Connection $dbObj
+     * @var int $limitOffset offset of the limit clause
+     */
+    protected int $limitOffset = 0;
+
+    /**
+     * @param Connection $db database connection object
      * @param string $tableName table name without prefix
      * @param string $tableAlias alias of table, Default equals table name without prefix
      */
-    public function __construct(Connection $dbObj, string $tableName, string $tableAlias = '')
-    {
-        $this->db = $dbObj;
+    public function __construct(
+        protected readonly Connection $db,
+        string $tableName,
+        string $tableAlias = '',
+    ) {
         $this->tableName = $this->db->getTablePrefix() . $tableName;
 
         //tableAlias default is the table name without prefix
@@ -105,55 +97,70 @@ class Builder
      * Set table Alias
      *
      * @param string $tableAlias Table's alias
-     * @return $this
+     * @return static
      */
-    public function setTableAlias(string $tableAlias): Builder
+    #[\NoDiscard]
+    public function setTableAlias(string $tableAlias): static
     {
-        $this->tableAlias = $tableAlias;
-        return $this;
+        return clone($this, ['tableAlias' => $tableAlias]);
     }
 
     /**
      * Set or get sql
      *
-     * @param string $sql if empty will return last sql condition
+     * @param string $sql if empty will return the sql clause of current state
      * @param array $params where parameters
-     * @return $this|String
+     * @return static|string
      */
-    public function sql(string $sql = '', array $params = []): string|Builder
+    #[\NoDiscard]
+    public function sql(string $sql = '', array $params = []): string|static
     {
         if (empty($sql)) {
-            return $this->sql;
-        } else {
-            $this->sql = '';
-            $this->userSql = $sql;
-            $this->params = $params;
-            return $this;
+            return $this->toSql();
         }
+
+        return clone($this, ['userSql' => ['sql' => $sql, 'params' => $params]]);
     }
 
     /**
-     * Set the field part of sql clause
+     * Append to the field part of sql clause. NOTE: fields are APPENDED, joined fields
+     * stay in front; use onlyField() when the query must select exactly one expression.
      *
      * @param string $fieldName comma separated list: id, User.name, UserType.name
-     * @return $this
+     * @return static
      */
-    public function setField(string $fieldName): Builder
+    #[\NoDiscard]
+    public function setField(string $fieldName): static
     {
-        if (!empty($fieldName)) {
-            $this->fields[] = $fieldName;
-        }
+        return clone($this, [
+            'fields' => empty($fieldName) ? $this->fields : [...$this->fields, $fieldName],
+        ]);
+    }
 
-        return $this;
+    /**
+     * Replace the field part with exactly one expression, dropping any previously
+     * selected/joined fields. Required for single-column queries (fetchColumn() reads
+     * the first column, appended fields would shadow the intended one).
+     *
+     * @param string $fieldName e.g. 'title', 'count(*)', 'user.id'
+     * @return static
+     */
+    #[\NoDiscard]
+    public function onlyField(string $fieldName): static
+    {
+        return clone($this, [
+            'fields' => empty($fieldName) ? [] : [$fieldName],
+        ]);
     }
 
     /**
      * identical to setField()
      *
-     * @param String $fieldName comma separated list: id, User.name, UserType.name
-     * @return $this
+     * @param string $fieldName comma separated list: id, User.name, UserType.name
+     * @return static
      */
-    public function field(string $fieldName): Builder
+    #[\NoDiscard]
+    public function field(string $fieldName): static
     {
         if ($fieldName == '*') {
             $fieldName = $this->tableAlias . '.*';
@@ -166,35 +173,30 @@ class Builder
      * whether to distinct search for the fields.
      *
      * @param bool $distinct whether to distinct rows, default is false;
-     * @return $this
+     * @return static
      */
-    public function distinct(bool $distinct = false): Builder
+    #[\NoDiscard]
+    public function distinct(bool $distinct = false): static
     {
-        $this->distinct = $distinct;
-        return $this;
-    }
-
-    /**
-     * used by $this->join()
-     * @param string $fields field part of joined table
-     * @return $this
-     */
-    protected function addJoinField(string $fields): Builder
-    {
-        $this->fields[] = $fields;
-        return $this;
+        return clone($this, ['distinct' => $distinct]);
     }
 
     /**
      * join a table, This function can be multiple called and each call will be concatenated.
      *
+     * Note: all clauses (join/where/having) must use the same placeholder style. bindings()
+     * concatenates params positionally in join -> where -> having order; mixing '?' and named
+     * placeholders like ':id' within one query makes PDO fail.
+     *
      * @param string $table the table will be joined, which can have alias like "user u" or "user as u"
      * @param string $on on condition
      * @param string $fields the fields came from the joined table
-     * @param string $join join type: LdTable::LEFT_JOIN OR LdTable::RIGHT_JOIN OR LdTable::INNER_JOIN.
-     * @return $this
+     * @param JoinType $join join type
+     * @param array $params params bound to placeholders in the on condition
+     * @return static
      */
-    public function join(string $table, string $on = '', string $fields = '', string $join = self::INNER_JOIN): Builder
+    #[\NoDiscard]
+    public function join(string $table, string $on = '', string $fields = '', JoinType $join = JoinType::Inner, array $params = []): static
     {
         $as = $table;
         //if $table have ' ' which means $table have an alias,
@@ -205,16 +207,16 @@ class Builder
             $as = $tmp[1];
         }
 
-        $table = $this->db->quoteIdentifier($this->db->getTablePrefix() . $table);
-
-        if ($fields) {
-            $this->addJoinField($fields);
-        }
-
-        $on = $on ? 'ON ' . $on : '';
-
-        $this->join .= " $join $table $as $on ";
-        return $this;
+        return clone($this, [
+            'joins' => [...$this->joins, [
+                'type'   => $join->value,
+                'table'  => $this->db->quoteIdentifier($this->db->getTablePrefix() . $table),
+                'alias'  => $as,
+                'on'     => $on,
+                'params' => $params,
+            ]],
+            'fields' => $fields ? [...$this->fields, $fields] : $this->fields,
+        ]);
     }
 
     /**
@@ -223,11 +225,12 @@ class Builder
      * @param string $table the table will be joined, which can have alias like "user u" or "user as u"
      * @param string $on on condition
      * @param string $fields the fields came from the joined table
-     * @return $this
+     * @return static
      */
-    public function leftJoin(string $table, string $on = '', string $fields = ''): Builder
+    #[\NoDiscard]
+    public function leftJoin(string $table, string $on = '', string $fields = ''): static
     {
-        return $this->join($table, $on, $fields, self::LEFT_JOIN);
+        return $this->join($table, $on, $fields, JoinType::Left);
     }
 
     /**
@@ -236,11 +239,12 @@ class Builder
      * @param string $table the table will be joined, which can have alias like "user u" or "user as u"
      * @param string $on on condition
      * @param string $fields the fields came from the joined table
-     * @return $this
+     * @return static
      */
-    public function rightJoin(string $table, string $on = '', string $fields = ''): Builder
+    #[\NoDiscard]
+    public function rightJoin(string $table, string $on = '', string $fields = ''): static
     {
-        return $this->join($table, $on, $fields, self::RIGHT_JOIN);
+        return $this->join($table, $on, $fields, JoinType::Right);
     }
 
     /**
@@ -249,117 +253,149 @@ class Builder
      * @param string $table the table will be joined, which can have alias like "user u" or "user as u"
      * @param string $on on condition
      * @param string $fields the fields came from the joined table
-     * @return $this
+     * @return static
      */
-    public function innerJoin(string $table, string $on = '', string $fields = ''): Builder
+    #[\NoDiscard]
+    public function innerJoin(string $table, string $on = '', string $fields = ''): static
     {
         return $this->join($table, $on, $fields);
     }
 
     /**
-     * set condition part in query clause
+     * set condition part in query clause. NOTE: a later call REPLACES the previous condition
+     * (single slot), unlike having() which appends with AND. To combine conditions, put them
+     * in one call: where('a = ? AND b = ?', [1, 2]).
      *
      * @param string $condition e.g. 'field1=1 & tableAlias.field3=3' or 'field1=? & tableAlias.field3=?' or
      *                               'field1=:name & tableAlias.field3=:user'
      * @param array $params
-     * @return $this
+     * @return static
      */
-    public function where(string $condition, array $params = []): Builder
+    #[\NoDiscard]
+    public function where(string $condition, array $params = []): static
     {
-        $this->where = (empty($condition)) ? '' : ' WHERE ' . $condition;
-        $this->params = $params;
-        return $this;
+        return clone($this, [
+            'where' => empty($condition) ? [] : ['sql' => $condition, 'params' => $params],
+        ]);
     }
 
     /**
-     * set condition part in query clause
+     * set having part in query clause, multiple calls are concatenated with AND
      *
-     * @param string $condition e.g. 'field1=1 & tableAlias.field3=3' or 'field1=? & tableAlias.field3=?' or
-     *                               'field1=:name & tableAlias.field3=:user'
+     * @param string $condition e.g. 'count(*)>1' or 'count(*)>?'
      * @param array $params
-     * @return $this
+     * @return static
      */
-    public function having(string $condition, array $params = []): Builder
+    #[\NoDiscard]
+    public function having(string $condition, array $params = []): static
     {
-        $this->having = 'HAVING ' . $condition;
-        $this->params = array_merge($this->params, $params);
-        return $this;
+        return clone($this, [
+            'havings' => [...$this->havings, ['sql' => $condition, 'params' => $params]],
+        ]);
     }
 
     /**
      * set order part in query clause
      * @param string $order : e.g. id DESC
-     * @return $this
+     * @return static
      */
-    public function orderBy(string $order): Builder
+    #[\NoDiscard]
+    public function orderBy(string $order): static
     {
-        $this->order = $order;
-        return $this;
+        return clone($this, ['order' => $order]);
     }
 
     /**
      * set group part in query clause
      *
-     * @param String $group e.g. 'field1'
-     * @return $this
+     * @param string $group e.g. 'field1'
+     * @return static
      */
-    public function groupBy(string $group): Builder
+    #[\NoDiscard]
+    public function groupBy(string $group): static
     {
-        $this->group = $group;
-        return $this;
+        return clone($this, ['group' => $group]);
     }
 
     /**
-     * set group part in query clause
+     * set limit part in query clause
      *
      * @param int $rows
      * @param int $start
-     * @return $this
+     * @return static
      */
-    public function limit(int $rows = 0, int $start = 0): Builder
+    #[\NoDiscard]
+    public function limit(int $rows = 0, int $start = 0): static
     {
-        if (empty($rows)) {
-            $this->limit = '';
-        } else {
-            $this->limit = "LIMIT $rows OFFSET $start";
-        }
-        return $this;
+        return clone($this, [
+            'limitRows' => $rows > 0 ? $rows : null,
+            'limitOffset' => $start,
+        ]);
     }
 
     /**
-     * construct all the given information to a sql clause. often used by read-only query.
-     * @param bool $return true: return the sql clause (Default is true). false: assign sql clause to this->sql.
-     * @return string|Builder
+     * construct all the given information to a sql clause. pure function, no side effect.
+     * @return string
      */
-    protected function constructSql(bool $return = true): Builder|string|static
+    public function toSql(): string
     {
-        if (empty($this->userSql)) {
-            $distinct = $this->distinct ? 'DISTINCT' : '';
-
-            $groupBy = '';
-            if (!empty($this->group)) {
-                $groupBy = 'GROUP BY ' . $this->group;
-                if (!empty($this->having)) $groupBy .= ' ' . $this->having;
-            }
-            $order = !empty($this->order) ? 'ORDER BY ' . $this->order : '';
-
-            if (empty($this->fields)) {
-                $fields = $this->tableAlias . '.*';
-            } else {
-                $fields = implode(',', $this->fields);
-            }
-            $sql = "SELECT $distinct $fields FROM {$this->db->quoteIdentifier($this->tableName)} $this->tableAlias $this->join $this->where $groupBy $order $this->limit";
-        } else {
-            $sql = $this->userSql;
+        if (!empty($this->userSql)) {
+            return $this->userSql['sql'];
         }
 
-        $this->reset();
-        if ($return) {
-            return $sql;
-        } else {
-            $this->sql = $sql;
-            return $this;
+        $distinct = $this->distinct ? 'DISTINCT' : '';
+
+        $joinClause = '';
+        foreach ($this->joins as $join) {
+            $on = $join['on'] ? 'ON ' . $join['on'] : '';
+            $joinClause .= " {$join['type']} {$join['table']} {$join['alias']} $on ";
         }
+
+        $whereClause = empty($this->where) ? '' : ' WHERE ' . $this->where['sql'];
+
+        $groupBy = !empty($this->group) ? 'GROUP BY ' . $this->group : '';
+        // HAVING is valid without GROUP BY (filters the whole result set) and must stay
+        // in sync with bindings(), which always collects having params
+        $having = !empty($this->havings) ? 'HAVING ' . implode(' AND ', array_column($this->havings, 'sql')) : '';
+        $order = !empty($this->order) ? 'ORDER BY ' . $this->order : '';
+
+        if (empty($this->fields)) {
+            $fields = $this->tableAlias . '.*';
+        } else {
+            $fields = $this->fields;
+            //a bare '*' is invalid once joined fields are present, qualify it with the main table alias
+            if (!empty($this->joins)) {
+                $fields = array_map(fn($f) => $f === '*' ? $this->tableAlias . '.*' : $f, $fields);
+            }
+            $fields = implode(',', $fields);
+        }
+
+        $limit = $this->limitRows !== null ? "LIMIT $this->limitRows OFFSET $this->limitOffset" : '';
+
+        return "SELECT $distinct $fields FROM {$this->db->quoteIdentifier($this->tableName)} $this->tableAlias $joinClause $whereClause $groupBy $having $order $limit";
+    }
+
+    /**
+     * collect bound parameters in the order their placeholders appear in the sql
+     * @return array
+     */
+    private function bindings(): array
+    {
+        if (!empty($this->userSql)) {
+            return $this->userSql['params'];
+        }
+
+        $params = [];
+        foreach ($this->joins as $join) {
+            $params = array_merge($params, $join['params']);
+        }
+        if (!empty($this->where)) {
+            $params = array_merge($params, $this->where['params']);
+        }
+        foreach ($this->havings as $having) {
+            $params = array_merge($params, $having['params']);
+        }
+        return $params;
     }
 
     /**
@@ -371,23 +407,20 @@ class Builder
      */
     public function select(int $fetchMode = PDO::FETCH_ASSOC, mixed $fetchArgument = null): array
     {
-        $this->db->setFetchMode($fetchMode);
-        $this->db->setFetchArgument($fetchArgument);
-        return $this->db->select($this->constructSql(), $this->params);
+        return $this->db->select($this->toSql(), $this->bindings(), $fetchMode, $fetchArgument);
     }
 
     /**
      * get one row from table into an array
      * @param int $fetchMode PDO::FETCH_ASSOC, PDO::FETCH_NUM, PDO::FETCH_BOTH
      *
-     * @return array represent one row in a table, or false if failure
+     * @return array represent one row in a table, or empty array if not found
      */
     public function fetch(int $fetchMode = PDO::FETCH_ASSOC): array
     {
-        $this->limit(1);
-        $this->db->setFetchMode($fetchMode);
-
-        $result = $this->db->selectOne($this->constructSql(), $this->params);
+        // force one row but keep the caller's offset
+        $limited = $this->limit(1, $this->limitOffset);
+        $result = $this->db->selectOne($limited->toSql(), $limited->bindings(), $fetchMode);
 
         (false === $result) && ($result = []);
         return $result;
@@ -397,7 +430,7 @@ class Builder
      * get all rows from table into an 2D array
      *
      * @param int $fetchMode Controls the contents of the returned array.
-     * Defaults to PDO::FETCH_BOTH. Other useful options is:
+     * Defaults to PDO::FETCH_ASSOC. Other useful options is:
      * PDO::FETCH_COLUMN|PDO::FETCH_UNIQUE: To fetch only the unique values of a single column from the result set
      * PDO::FETCH_COLUMN|PDO::FETCH_GROUP: To return an associative array grouped by the values of a specified column
      * @return array represents a table
@@ -443,19 +476,34 @@ class Builder
      */
     public function fetchColumn(): mixed
     {
-        return $this->db->selectColumn($this->constructSql(), $this->params);
+        return $this->db->selectColumn($this->toSql(), $this->bindings());
     }
 
     /**
      * get the records count
+     *
+     * When groupBy() is set, counts the number of groups (the grouped query is wrapped
+     * in a subquery); $distinctFields is ignored in that case.
      *
      * @param string $distinctFields which field(s) for identifying distinct.
      * @return int the record count
      */
     public function recordsCount(string $distinctFields = ''): int
     {
-        $this->fields[] = $distinctFields ? "count(DISTINCT $distinctFields)" : 'count(*)';
-        return $this->fetchColumn();
+        // the count expression replaces any selected/joined fields, fetchColumn() must see count as the first column;
+        // limit/order are pagination for the list query and must not constrain the count (OFFSET past the end yields 0)
+        $counted = clone($this, [
+            'fields' => [$distinctFields ? "count(DISTINCT $distinctFields)" : 'count(*)'],
+            'limitRows' => null,
+            'order' => '',
+        ]);
+        if (!empty($this->group)) {
+            // a grouped query yields one count row per group, fetchColumn() would only see the first;
+            // wrap it and count the groups instead (having still filters which groups count)
+            $grouped = clone($counted, ['fields' => [$this->group]]);
+            return $this->db->selectColumn('SELECT count(*) FROM (' . $grouped->toSql() . ') t', $grouped->bindings());
+        }
+        return $counted->fetchColumn();
     }
 
     /**
@@ -470,7 +518,7 @@ class Builder
     public function insert(array $arr): int
     {
         if (empty($arr)) {
-            return false;
+            return 0;
         }
 
         $comma = '';
@@ -499,17 +547,15 @@ class Builder
      *              array(  'field1_name' => 'value',
      *                      'field2_name' => 'value',
      *                      ...);
-     * @param ?string $condition The query condition. with following format:<br />
-     *        Array:  array('id=? and uname=?', array(2, 'test')); //
-     *
+     * @param ?string $condition The query condition. e.g. 'id=? and uname=?'
      * @param array $params The query parameters
      *
-     * @return int row number if insert successful, else SqlException will be thrown
+     * @return int row number if update successful, else SqlException will be thrown
      */
     public function update(array $arr, ?string $condition = null, array $params = []): int
     {
         if (empty($arr)) {
-            return false;
+            return 0;
         }
 
         $comma = '';
@@ -534,14 +580,12 @@ class Builder
     /**
      * delete record from table
      *
-     * @param string $condition The query condition. with following format:<br />
-     *        String: 'id=2 and uname="jack"' or 'id=? and uname=?' or 'id=:id and uname=:uname'
-     * @param array|string|null $params params which will be used in prepared statement, with following format: <br />
+     * @param string $condition The query condition. e.g. 'id=2 and uname="jack"' or 'id=? and uname=?'
+     * @param array|string|null $params params which will be used in prepared statement.
      *        String: if you just need one parameter in above prepared statement. e.g. '1111'
      *        Array: array(2, 'jack') or array(':id'=>2, ':uname'=>'jack')
      *
-     * @return int row nums if insert successful, else SqlException will be thrown
-     * @access public
+     * @return int row nums if delete successful, else SqlException will be thrown
      */
     public function delete(string $condition = '', array|string|null $params = null): int
     {
@@ -555,23 +599,6 @@ class Builder
         }
 
         return $this->db->delete($sql, $params);
-    }
-
-    /**
-     * reset some data member of LdTable which used to construct a sql clause
-     * this method usually called after an DataBase query finished (e.g. $this->select();)
-     */
-    protected function reset(): void
-    {
-        $this->fields = [];
-        $this->join = '';
-        $this->where = '';
-        $this->having = '';
-        $this->order = '';
-        $this->group = '';
-        $this->distinct = false;
-        $this->userSql = '';
-        $this->limit = '';
     }
 
     /**

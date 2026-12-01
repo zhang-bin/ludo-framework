@@ -27,7 +27,7 @@ class Connection
     protected ?PDO $readPdo = null;
 
     /**
-     * Decide select sql whether to switch main PDO connection default select use read pdo
+     * Decide select SQL whether to switch main PDO connection default select use read pdo
      *
      * @var bool $switchConnection
      */
@@ -39,29 +39,30 @@ class Connection
     protected array $queryLog = [];
 
     /**
-     * @var int $fetchMode The default fetch mode of the connection.
+     * @var ?string $lastQuery The last query run against the connection, regardless of debug mode.
+     *
+     * Coroutine safety: under Swoole each coroutine gets its own ServiceProvider
+     * (keyed by Coroutine::getCid()), hence its own DatabaseManager and Connection,
+     * so this mutable state is never shared between coroutines on the framework path.
+     * A Connection manually shared across coroutines is NOT protected.
+     */
+    protected ?string $lastQuery = null;
+
+    /**
+     * @var int $fetchMode Deprecated default fetch mode, only used when select()/selectOne() get no explicit mode.
      */
     protected int $fetchMode = PDO::FETCH_ASSOC;
 
     /**
-     * @var ?int $fetchArgument The default fetch argument of the connection.
+     * @var mixed $fetchArgument Deprecated default fetch argument (column index, class name, ...).
+     * Null means no argument; PHP 8.5 rejects redundant arguments for modes like PDO::FETCH_ASSOC.
      */
-    protected ?int $fetchArgument = 0;
+    protected mixed $fetchArgument = null;
 
     /**
      * @var string $database The name of the connected database.
      */
     protected string $database;
-
-    /**
-     * @var string The table prefix for the connection.
-     */
-    protected string $tablePrefix = '';
-
-    /**
-     * @var array $config The database connection configuration options.
-     */
-    protected array $config = [];
 
     /**
      * Create a new database connection instance.
@@ -71,12 +72,14 @@ class Connection
      * @param string $tablePrefix prefix of table name
      * @param array $config connection config
      */
-    public function __construct(PDO $pdo, string $database = '', string $tablePrefix = '', array $config = [])
-    {
+    public function __construct(
+        PDO $pdo,
+        string $database = '',
+        protected readonly string $tablePrefix = '',
+        protected readonly array $config = [],
+    ) {
         $this->pdo = $pdo;
         $this->database = $database;
-        $this->tablePrefix = $tablePrefix;
-        $this->config = $config;
     }
 
     /**
@@ -103,17 +106,27 @@ class Connection
      *
      * @param string $query sql statement
      * @param array $params where parameters
+     * @param ?int $fetchMode pdo fetch mode for this query, null falls back to the deprecated connection default
+     * @param mixed $fetchArgument fetch argument (column index, class name, ...), only used with an explicit $fetchMode
      * @return mixed
      */
-    public function selectOne(string $query, array $params = []): mixed
+    public function selectOne(string $query, array $params = [], ?int $fetchMode = null, mixed $fetchArgument = null): mixed
     {
-        return $this->run($query, $params, function ($me, $query, $params) {
+        return $this->run($query, $params, function ($me, $query, $params) use ($fetchMode, $fetchArgument) {
             /**
              * @var Connection $me
              */
             $statement = $me->getReadPdo()->prepare($query);
             $statement->execute($params);
-            return $statement->fetch($me->getFetchMode());
+            if (is_null($fetchMode)) {
+                $fetchMode = $me->getFetchMode();
+                $fetchArgument = $me->getFetchArgument();
+            }
+            if (is_null($fetchArgument)) {
+                return $statement->fetch($fetchMode);
+            }
+            $statement->setFetchMode($fetchMode, $fetchArgument);
+            return $statement->fetch();
         });
     }
 
@@ -122,21 +135,26 @@ class Connection
      *
      * @param string $query sql statement
      * @param array $params where parameters
+     * @param ?int $fetchMode pdo fetch mode for this query, null falls back to the deprecated connection default
+     * @param mixed $fetchArgument fetch argument (column index, class name, ...), only used with an explicit $fetchMode
      * @return array
      */
-    public function select(string $query, array $params = []): array
+    public function select(string $query, array $params = [], ?int $fetchMode = null, mixed $fetchArgument = null): array
     {
-        return $this->run($query, $params, function ($me, $query, $params) {
+        return $this->run($query, $params, function ($me, $query, $params) use ($fetchMode, $fetchArgument) {
             /**
              * @var Connection $me
              */
             $statement = $me->getReadPdo()->prepare($query);
             $statement->execute($params);
-            if (is_null($me->getFetchArgument())) {
-                return $statement->fetchAll($me->getFetchMode());
-            } else {
-                return $statement->fetchAll($me->getFetchMode(), $me->getFetchArgument());
+            if (is_null($fetchMode)) {
+                $fetchMode = $me->getFetchMode();
+                $fetchArgument = $me->getFetchArgument();
             }
+            if (is_null($fetchArgument)) {
+                return $statement->fetchAll($fetchMode);
+            }
+            return $statement->fetchAll($fetchMode, $fetchArgument);
         });
     }
 
@@ -285,6 +303,7 @@ class Connection
     protected function run(string $query, array $params, Closure $callback): mixed
     {
         $start = microtime(true);
+        $this->lastQuery = $query;
 
         // To execute the statement, we'll simply call the callback, which will actually
         // run the SQL against the PDO connection. Then we can calculate the time it
@@ -334,6 +353,16 @@ class Connection
         }
 
         $this->queryLog[] = compact('query', 'params', 'time', 'err');
+    }
+
+    /**
+     * Get the last query run against the connection.
+     *
+     * @return ?string sql statement, null if no query has run yet
+     */
+    public function getLastQuery(): ?string
+    {
+        return $this->lastQuery;
     }
 
     /**
@@ -435,6 +464,7 @@ class Connection
     /**
      * Set the default fetch mode for the connection.
      *
+     * @deprecated pass $fetchMode to select()/selectOne() per query instead
      * @param int $fetchMode pdo fetch mode
      * @return void
      */
@@ -446,9 +476,9 @@ class Connection
     /**
      * Get the default fetch argument for the connection.
      *
-     * @return ?int
+     * @return mixed
      */
-    public function getFetchArgument(): ?int
+    public function getFetchArgument(): mixed
     {
         return $this->fetchArgument;
     }
@@ -456,10 +486,11 @@ class Connection
     /**
      * Set the default fetch argument for the connection.
      *
-     * @param ?int $fetchArgument fetch argument
+     * @deprecated pass $fetchArgument to select()/selectOne() per query instead
+     * @param mixed $fetchArgument fetch argument (column index, class name, ...)
      * @return void
      */
-    public function setFetchArgument(?int $fetchArgument = null): void
+    public function setFetchArgument(mixed $fetchArgument = null): void
     {
         $this->fetchArgument = $fetchArgument;
     }

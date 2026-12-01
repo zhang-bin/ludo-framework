@@ -32,11 +32,6 @@ class Server implements ServerInterface
     const int SERVER_WEB_SOCKET = 3;
 
     /**
-     * @var string $processName process name
-     */
-    private string $processName;
-
-    /**
      * @var SwooleServer $server server object
      */
     private SwooleServer $server;
@@ -46,10 +41,9 @@ class Server implements ServerInterface
      *
      * @param string $processName process name
      */
-    public function __construct(string $processName)
-    {
-        $this->processName = $processName;
-
+    public function __construct(
+        private readonly string $processName,
+    ) {
         if (PHP_OS == 'Linux') {
             swoole_set_process_name(sprintf('php %s manager', $processName));
         }

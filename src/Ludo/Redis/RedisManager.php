@@ -22,18 +22,13 @@ class RedisManager
     protected array $connections = [];
 
     /**
-     * @var array $config redis config
-     */
-    protected array $config = [];
-
-    /**
      * RedisManager constructor.
      *
      * @param array $config redis config
      */
-    public function __construct(array $config)
-    {
-        $this->config = $config;
+    public function __construct(
+        protected readonly array $config,
+    ) {
     }
 
     /**

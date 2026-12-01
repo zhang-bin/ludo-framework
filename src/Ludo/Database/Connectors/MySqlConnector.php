@@ -3,7 +3,7 @@
 namespace Ludo\Database\Connectors;
 
 use PDO;
-
+use Pdo\Mysql;
 
 /**
  * MySql Connector
@@ -22,13 +22,13 @@ class MySqlConnector extends Connector implements ConnectorInterface
     {
         $dsn = $this->getDsn($config);
 
-        // We need to grab the PDO options that should be used while making the brand
+        // We need to grab the PDO options that should be used while making the
         // new connection instance. The PDO options control various aspects of the
         // connection's behavior, and some might be specified by the developers.
         $options = $this->getOptions($config);
 
         $names = "set names {$config['charset']}" . (is_null($config['collation']) ? '' : " collate {$config['collation']}");
-        $options[PDO::MYSQL_ATTR_INIT_COMMAND] = $names;
+        $options[Mysql::ATTR_INIT_COMMAND] = $names;
 
         return $this->createConnection($dsn, $config, $options);
     }
@@ -41,7 +41,7 @@ class MySqlConnector extends Connector implements ConnectorInterface
      */
     protected function getDsn(array $config): string
     {
-        // First we will create the basic DSN setup as well as the port if it is in
+        // First we will create the basic DSN setup as well as the port if it is
         // in the configuration options. This will give us the basic DSN we will
         // need to establish the PDO connections and return them back for use.
 

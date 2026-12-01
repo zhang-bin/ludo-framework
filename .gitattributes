@@ -1,0 +1,7 @@
+# Exclude development-only files from composer dist packages (git archive).
+# Tests stay in the repository for CI/collaboration but are not shipped to dependents.
+/tests export-ignore
+/phpunit.xml export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/.claude export-ignore
