@@ -3,7 +3,7 @@
 namespace Ludo\Database\Connectors;
 
 use PDO;
-
+use Pdo\Mysql;
 
 /**
  * MySql Connector
@@ -28,7 +28,10 @@ class MySqlConnector extends Connector implements ConnectorInterface
         $options = $this->getOptions($config);
 
         $names = "set names {$config['charset']}" . (is_null($config['collation']) ? '' : " collate {$config['collation']}");
-        $options[PDO::MYSQL_ATTR_INIT_COMMAND] = $names;
+        $initCommand = class_exists(Mysql::class, false)
+            ? Mysql::ATTR_INIT_COMMAND
+            : PDO::MYSQL_ATTR_INIT_COMMAND;
+        $options[$initCommand] = $names;
 
         return $this->createConnection($dsn, $config, $options);
     }
